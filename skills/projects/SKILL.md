@@ -1,6 +1,6 @@
 ---
 name: rkit:projects
-description: List active projects for a team and manage project items. View project columns with item counts, add items to specific columns, batch-add multiple items, and move things on a project — a to-do to another column or another project, a column to a new place in its project or to another project. Use this skill whenever users want to move a to-do or a column on a project — "move Draft launch email to Doing", "put X at the top of Doing", "move X to Ideas on Content Workflow", "move this to another project", "move the Backlog column", "move the Shipped column to the front" — or ask about projects, project boards, project columns, want to list team projects, add items to a project, or view project status. It finds a project by name on your default team, so no team ID or project ID is needed first.
+description: List active projects for a team and manage project items. View project columns with item counts, add items to specific columns, batch-add multiple items, and move things on a project — a to-do to another column or another project, a column to a new place in its project or to another project. Use this skill whenever users want to move a to-do or a column on a project — "move Draft launch email to Doing", "put X at the top of Doing", "move X to Ideas on Content Workflow", "move this to another project", "move the Backlog column", "move the Shipped column to the front" — or make a to-do wait on another, remove that, make a to-do due so many days before or after a sibling, or see a project's schedule and what waits on what — "X depends on Y", "project dependencies" — or ask about projects, project boards, project columns, want to list team projects, add items to a project, or view project status. It finds a project by name on your default team, so no team ID or project ID is needed first.
 user-invocable: true
 allowed-tools: Bash(scripts/api.sh *), Bash(jq *), Read, Glob, Grep, AskUserQuestion
 ---
@@ -39,6 +39,11 @@ List active projects for a team. Drill into a project to see its columns, add it
 | "move the Backlog column to Content Workflow" | Move a whole column, with its to-dos, to another project | `projects`, `project_columns`, then `move_project_column` |
 | `{project_id} comment "text"` *(+ "leave a note on project {id}", "comment on project {id}")* | Add a comment to the project | `add_item_comment` |
 | `{project_id} comments` *(+ "show comments on project {id}", "project discussion")* | List comments on the project | `list_item_comments` |
+| `{project_id} schedule` *(+ "what waits on what in project {id}", "project dependencies")* | Show the project's to-dos, their dates and the sibling each follows, and which to-do waits on which | `get_project_schedule` |
+| "make X wait on Y", "X depends on Y" *(+ link type)* | Make one to-do or issue wait on another | `add_dependency` |
+| "what does X wait on", "what waits on X" | List a to-do's dependencies, with the dependency ids | `list_dependencies` |
+| "X no longer waits on Y", "unlink X and Y" | Remove one dependency | `list_dependencies`, then `remove_dependency` |
+| "make X due 3 days after Y", "due 2 days before Y" *(Y is a sibling: same parent)* | Schedule X off a sibling; it then moves when Y's due date moves | `update_item` with `follow_sibling` and `weekdays_after_sibling` |
 | `edit comment {comment_id} "text"` | Edit my comment | Fallback |
 | `delete comment {comment_id}` | Delete my comment | Fallback |
 
@@ -153,6 +158,16 @@ Both tools take `into` (the id of the column or project it goes into) and, only 
    ```
    A column with none shows its heading and `— 0 to-dos`. An `Error: …` is said as the Errors table says, and nothing is shown after it.
 
+## Flow: Dependencies and Schedule
+
+**Trigger**: a project's schedule or "what waits on what", making a to-do wait on another, removing that, or making a to-do due so many days before or after another one.
+
+1. **Connector first.** If the tool the row names is missing, or answers an authorization error, give the Errors sentence and stop.
+2. **Read** with `get_project_schedule` (`project` = the project's id): it answers the to-dos nested under their parents with start and due dates and, for one that follows a sibling, which one and by how many weekdays; then each dependency in words with its link type (`finish_to_start`, `start_to_start`, `finish_to_finish`, `start_to_finish`) and dependency id. Reply with it as returned, keeping IDs.
+3. **Add** (`add_dependency`: `todo_or_issue` is the one that waits, `predecessor` the one it waits on, `type_code` only if named). Confirm first: `Make **{X}** (ID: {x}) wait on **{Y}** (ID: {y})?` When both have dates the one that waits follows the other's due date from then on, keeping its length in weekdays; say so when it moved. A dependency never stops a to-do being marked done.
+4. **Remove**: `list_dependencies` for the to-do, pick the dependency id of the pair named, confirm `Remove the dependency between **{X}** and **{Y}**?`, then `remove_dependency` (`todo_or_issue`, `dependency`). Dates already moved stay.
+5. **Schedule off a sibling** (`update_item`: `todo_or_issue`, `follow_sibling` = the sibling's id, `weekdays_after_sibling` = whole weekdays, negative for before). Both together; the sibling must share the to-do's parent. Confirm first: `Make **{X}** due {n} weekdays after **{Y}**?` To stop it following, `follow_sibling` empty; its dates stay.
+
 ## Flow: Comments on a Project
 
 The connector has no project-specific comment tool. A project is an Item of type TodoList, so its comments are item comments: pass the project's ID as `todo_or_issue`. Unlike the project route, these tools do not check that the ID is a project, so use the project ID that `projects` lists. For a comment on one of the project's individual to-dos rather than the project itself, use `/rkit:board` or `/rkit:level10`/`/rkit:weekly` against that to-do's own ID.
@@ -212,6 +227,12 @@ Projects use the same status field as items: `not_started` (not yet begun), `nex
 | "The item to place it after is not in …", "The column to place it after is not on …" or "… cannot be placed after itself." | Say it as returned: that one is not there (or is the one being placed). Nothing changed. |
 | a move tool answers that the thing is a column, or is not a column, and names the other tool | Say it as returned. Nothing was moved; the tool comes from `project_columns` (a top-level row is a column, a row in `children` is an item). |
 | a move answers "…is already …" | Say so. Nothing changed, and it is not an error. |
+| "Project not found or you don't have access to it." (`get_project_schedule`) | "Project {project_id} not found." |
+| "That would make the to-dos wait on each other in a loop." | "That would make them wait on each other in a loop, so nothing was linked." |
+| "That dependency already exists." | "{X} already waits on {Y}. Nothing changed." |
+| "A to-do cannot wait on itself." / "A to-do cannot follow itself." | "A to-do cannot wait on, or follow, itself." |
+| "That to-do is not a sibling…" (`update_item`) | "{Y} is not on the same level as {X}. A to-do can follow only a sibling." |
+| "That to-do already follows this one." | "{Y} already follows {X}, so that would be a loop." |
 | any other `Error: …` | Show it as returned. |
 
 ## References
