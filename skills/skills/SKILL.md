@@ -2,7 +2,7 @@
 name: rkit:skills
 description: Work with a team's skills in ResultKit through the connector. List the team's skills, read one by its title, use one (read its current version, then follow it), change one (add or edit a rule in its SKILL.md, add, change or remove a file), see a skill's versions and history, read an older version, go back to or restore a version, and copy a version into a new skill. A skill is a page of kind skill underneath, but use this skill, never rkit:pages, for anything about a skill. Make sure to use this skill whenever the user says "skill" about something their team keeps in ResultKit - "which skills do we have", "show me the Press Release skill", "use the Press Release skill to write...", "add this rule to Press Release", "change / edit / save the skill", "versions of the skill", "show the version from Nov 3", "go back to the version from Nov 3", "restore that version", "make a copy of that version".
 user-invocable: true
-allowed-tools: Bash(jq *), Read, Glob, Grep
+allowed-tools: Bash(jq *), Bash(bash *copy-skills.sh *), Read, Glob, Grep
 ---
 # rkit:skills
 A team keeps its skills on its Skills page: a SKILL.md and the files it uses, saved as versions. This skill lists them, reads and uses one, changes one, and shows, restores or copies a version. It drives the ResultKit connector's seven skill tools, named below by base name (the full name is `mcp__<server>__<tool>`; the server alias varies by install).
@@ -51,6 +51,8 @@ Covers a rule or text in SKILL.md, and a file added, changed or removed.
 Find the version (above). The current version needs no restore: "Nothing changed: that is already the current version." and no call. Otherwise confirm, naming the skill and the version by its day: it becomes the newest version and every other stays. After yes, one `restore_skill_version` with `team_id`, `skill` and `saved_at`. It answers `{message, saved_by, saved_at, url}`: "[Title](url) now holds the version from {restored day}, saved as a new version by {saved_by}, {day and time of the save}." `Nothing changed in {Title}.`: say so.
 ## Flow: Copy a Version
 Find the version (above). A name she gave goes in `name`; with none, do not ask for one: the connector names the copy "Copy of {Title}". Confirm, naming the version by its day and the new skill's name (the one she gave, or "Copy of {Title}"). After yes, one `copy_skill_version` with `team_id`, `skill`, `saved_at` and `name` only if she gave one. It answers with the new skill's `url`: `A new skill "[{name}](url)" was made.` The original is unchanged.
+## Flow: Set Up the Daily Copy
+"Set up ResultKit skill sharing." Put the question in the `get_skills_to_copy` tool description first, in its words, and wait for yes: nothing is read or copied before. After yes, call `get_skills_to_copy` with `team_id`, save its answer to a temporary file, run `scripts/copy-skills.sh <file>` (it writes only skills whose `saved_at` changed), then set the once-a-day 9:00 AM check as `references/daily-copy.md` says, once. Answer with the tool's `message` and `link_line`. No file path or technical term in anything said to the person.
 ## Errors
 | tool answers | Say |
 |---|---|
